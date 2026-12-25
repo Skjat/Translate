@@ -531,7 +531,7 @@ function renderSettings() {
       field('API-ключ', h('div', { class: 'row' }, keyInput, testBtn)),
       keyStatus,
       h('p', { class: 'hint' }, 'Ключ создаётся на platform.claude.com → API Keys. Он хранится только в памяти этого устройства и отправляется напрямую в api.anthropic.com. Советуем завести отдельный ключ с лимитом расходов.'),
-      field('Модель для чата и поиска статей', modelSelect('model'), 'Цена — за миллион токенов: запрос / ответ. Opus — по умолчанию, Sonnet вдвое дешевле, Haiku — самый дешёвый.'),
+      field('Модель для чата и поиска статей', modelSelect('model'), 'Opus — лучший выбор для всего. Sonnet — вдвое дешевле. Haiku — почти бесплатно, но отвечает проще. Fable — для самых сложных вопросов, вдвое дороже Opus. Цена указана за миллион токенов: запрос / ответ.'),
       field('Модель для перевода в контексте', modelSelect('translateModel'), 'Для коротких переводов Haiku 5.5 примерно в 40 раз дешевле Opus.'),
       toggleField('Веб-поиск в чате', 'chatWebSearch', 'Claude сможет искать свежие сведения и открывать статьи по ссылке.')),
     h('section', { class: 'group' },
