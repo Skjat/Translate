@@ -25,6 +25,9 @@ export function forgetCached() {
   cachedIds.clear();
 }
 
+/** Что обещать при добавлении в избранное: у защищённых сайтов текст заранее не скачать. */
+export const savedNote = (article) => (isProtectedHost(article.url) ? 'Добавлено в избранное' : 'В избранном — текст сохранится для чтения без сети');
+
 /** Скачивает текст статьи заранее (для офлайн-чтения избранного). Возвращает true при успехе. */
 export async function prefetchText(article) {
   if (!article || cachedIds.has(article.id)) return true;
@@ -91,10 +94,9 @@ async function fetchReader(url) {
     // Временные ограничения и сбои — пробуем ещё раз.
     if (![401, 429, 500, 502, 503, 504].includes(res.status)) break;
   }
-  const hint = (lastStatus === 401 || lastStatus === 402 || lastStatus === 429) && !key
-    ? '. Поможет бесплатный ключ Jina в настройках («Чтение» → «Дополнительно»)'
-    : '';
-  throw new Error((READER_ERRORS[lastStatus] || `сервис извлечения текста ответил ${lastStatus}`) + hint);
+  const err = new Error(READER_ERRORS[lastStatus] || `сервис извлечения текста ответил ${lastStatus}`);
+  err.needKey = [401, 402, 429].includes(lastStatus) && !key; // поможет бесплатный ключ Jina
+  throw err;
 }
 
 /** Сайт закрыт от автоматического чтения (Cloudflare, капча и т. п.) — текст доступен только в браузере. */
@@ -153,7 +155,7 @@ export function openReader(article) {
   saveBtn.onclick = () => {
     const on = store.toggleSaved(article);
     saveBtn.textContent = on ? '★' : '☆';
-    toast(on ? 'В избранном — текст сохранится для чтения без сети' : 'Убрано из избранного', { timeout: 1600 });
+    toast(on ? savedNote(article) : 'Убрано из избранного', { timeout: 1600 });
   };
   const trBtn = h('button', { class: 'icon-btn tr-toggle' + (s.tapTranslate ? ' on' : ''), 'aria-label': 'Перевод по тапу' }, 'A/Я');
   trBtn.onclick = () => {
@@ -213,11 +215,15 @@ export function openReader(article) {
   // Открытие оригинала в Safari тоже считаем прочтением.
   const original = (label, cls = 'btn') => h('a', { class: cls, href: article.url, target: '_blank', rel: 'noopener', onclick: () => markRead() }, label);
 
+  // Описание уже читали на карточке: когда текст загрузился, сворачиваем его до трёх строк.
+  const summary = article.summary
+    ? h('div', { class: 'reader-summary no-translate', onclick: () => summary.classList.remove('short') }, h('b', {}, 'О чём статья. '), article.summary)
+    : null;
   mount(wrap,
     h('div', { class: 'reader-kicker' }, meta),
     titleEl,
     isForeign && article.title_ru && article.title_ru !== article.title ? h('div', { class: 'reader-subtitle' }, article.title_ru) : null,
-    article.summary ? h('div', { class: 'reader-summary no-translate' }, h('b', {}, 'О чём статья. '), article.summary) : null,
+    summary,
     h('div', { class: 'reader-tools' },
       original('↗ Оригинал'),
       h('button', { class: 'btn accent', onclick: () => openChat(article) }, '✨ Обсудить с Claude')),
@@ -227,7 +233,17 @@ export function openReader(article) {
       : null,
     content,
   );
-  body.append(wrap, h('button', { class: 'fab', 'aria-label': 'Спросить Claude', onclick: () => openChat(article) }, '✨'));
+  // Кнопка ✨ не закрывает текст: появляется, когда листают вверх, и прячется при чтении вниз.
+  const fab = h('button', { class: 'fab off', 'aria-label': 'Спросить Claude', onclick: () => openChat(article) }, '✨');
+  body.append(wrap);
+  layer.el.append(fab);
+  let lastTop = 0;
+  body.addEventListener('scroll', () => {
+    const top = body.scrollTop;
+    if (Math.abs(top - lastTop) < 12) return;
+    fab.classList.toggle('off', top > lastTop || top < 500);
+    lastTop = top;
+  }, { passive: true });
   const detach = attachTranslator(wrap, { article });
 
   // ---- место в статье и отметка «прочитано» ----
@@ -248,6 +264,7 @@ export function openReader(article) {
         read
           ? h('button', { class: 'btn', onclick: () => { store.markRead(article.id, false); drawEnd(); } }, '✓ Прочитано')
           : h('button', { class: 'btn accent', onclick: markRead }, 'Отметить прочитанным'),
+        h('button', { class: 'btn', onclick: () => openChat(article) }, '✨ Обсудить с Claude'),
         original('Открыть оригинал', 'btn ghost')));
   }
 
@@ -293,6 +310,7 @@ export function openReader(article) {
       drawEnd();
       content.append(endEl);
       loaded = true;
+      summary?.classList.add('short');
       restorePosition();
       if (isForeign && store.settings.parallel) stopParallel = startParallel(content);
     } catch (err) {
@@ -306,7 +324,9 @@ export function openReader(article) {
             h('button', { class: 'btn ghost', onclick: () => load(true) }, 'Попробовать ещё раз')))
         : h('div', { class: 'reader-error no-translate' },
           h('p', {}, 'Не получилось загрузить текст статьи: ' + (err.message || err) + '.'),
+          err.needKey ? h('p', {}, 'Бесплатный ключ Jina снимает это ограничение — его вставляют один раз.') : null,
           h('div', { class: 'row' },
+            err.needKey ? h('button', { class: 'btn', onclick: () => store.emit('open-settings', 'jina') }, 'Добавить ключ Jina') : null,
             original('↗ Открыть в Safari'),
             h('button', { class: 'btn', onclick: () => load(true) }, 'Повторить'),
             h('button', { class: 'btn accent', onclick: retell }, '✨ Пересказ от Claude'))));

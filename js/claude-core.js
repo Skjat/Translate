@@ -120,6 +120,7 @@ export function describeError(err) {
   if (s === 429) return 'Превышен лимит запросов или бюджета API (429). Попробуйте чуть позже.';
   if (s === 529 || s === 503) return 'Серверы Claude сейчас перегружены. Попробуйте через минуту.';
   if (s >= 500) return `Ошибка на стороне Claude (${s}). Попробуйте ещё раз.`;
+  if (/credit balance/i.test(err.message || '')) return 'На счёте Claude API нет средств. Пополните баланс на platform.claude.com → Billing — подписка claude.ai на API не распространяется.';
   if (s === 400) return 'Запрос отклонён: ' + (err.error?.error?.message || err.message || '400');
   if (/fetch|network|connection/i.test(err.message || '')) return 'Нет соединения с api.anthropic.com.';
   return err.message || String(err);

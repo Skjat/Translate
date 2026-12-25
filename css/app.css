@@ -159,9 +159,9 @@ body.has-layer #view { overflow: hidden; }
 .segmented button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 600; }
 .segmented.wide { display: flex; margin: 0 16px 12px; }
 .segmented.wide button { flex: 1; }
-.toggle-label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-2); }
+.toggle-label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; font-size: 14px; color: var(--text-2); }
 .toggle-label.pad { padding: 0 16px 8px; }
-.toggle-label input { width: 18px; height: 18px; accent-color: var(--accent); }
+.toggle-label input { width: 20px; height: 20px; accent-color: var(--accent); }
 
 select, input[type="url"], input[type="password"], input[type="text"], textarea {
   width: 100%; padding: 10px 12px; border-radius: 10px;
@@ -179,18 +179,21 @@ textarea { resize: vertical; font-family: ui-monospace, Menlo, monospace; font-s
   cursor: pointer;
 }
 .card.read .card-title { color: var(--text-2); }
-.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; color: var(--text-3); }
-.card-meta > span + span::before { content: "·"; margin-right: 8px; color: var(--text-3); }
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; color: var(--text-3); overflow: hidden; }
+/* Точка-разделитель висит слева от элемента: в начале новой строки она обрезается. */
+.card-meta > span { position: relative; }
+.card-meta > span + span::before { content: "·"; position: absolute; left: -8px; color: var(--text-3); }
 .card-meta .badge::before, .card-meta .lang::before { content: none !important; }
 .card-meta .lang { font-weight: 700; letter-spacing: 0.04em; font-size: 11px; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
-.topic-pill { border: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 12.5px; padding: 3px 8px; border-radius: 999px; }
+.topic-pill { border: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 12.5px; padding: 6px 10px; border-radius: 999px; }
 .badge { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); color: var(--text-2); text-transform: uppercase; letter-spacing: 0.03em; }
 .badge.new { background: var(--new); color: #fff; }
 .card-title { font: 650 18.5px/1.28 var(--sans); margin: 8px 0 2px; letter-spacing: -0.01em; }
 .card-orig { font-size: 13.5px; color: var(--text-3); font-style: italic; margin-bottom: 2px; }
 .card-summary { font-size: 15px; color: var(--text-2); margin: 6px 0 0; }
-.card-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.tag { border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; }
+.list .card-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.card-tags { display: flex; flex-wrap: wrap; gap: 0 4px; margin: 4px 0 0 -6px; }
+.tag { border: 0; background: none; padding: 7px 6px; color: var(--accent); font-size: 13px; line-height: 1.3; }
 .tag.query { background: var(--accent-soft); padding: 2px 8px; border-radius: 999px; }
 .card-actions { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 
@@ -275,6 +278,7 @@ details[open] summary { margin-bottom: 8px; }
 .reader-title { font: 700 1.55em/1.18 var(--serif); letter-spacing: -0.01em; }
 .reader-subtitle { font-size: 0.9em; color: var(--text-2); margin-top: 8px; }
 .reader-summary { margin: 16px 0; padding: 12px 14px; background: var(--surface-2); border-radius: 12px; font-size: 15px; color: var(--text-2); line-height: 1.5; }
+.reader-summary.short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; cursor: pointer; padding-bottom: 0; border-bottom: 12px solid var(--surface-2); }
 .reader-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .reader-hint { font-size: 13.5px; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); margin-bottom: 16px; cursor: pointer; }
 .reader-content { font-family: var(--serif); line-height: 1.62; overflow-wrap: anywhere; }
@@ -305,7 +309,9 @@ details[open] summary { margin-bottom: 8px; }
   width: 56px; height: 56px; border-radius: 50%; border: 0;
   background: var(--accent); color: var(--accent-text); font-size: 24px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s, opacity 0.2s;
 }
+.fab.off { transform: translateY(90px); opacity: 0; pointer-events: none; }
 
 /* Перевод по тапу */
 @media (hover: none) { .translatable { cursor: pointer; } }
@@ -403,7 +409,7 @@ body.has-layer #toast.show { transform: none; }
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); pointer-events: none;
 }
 #toast.show .toast-inner { pointer-events: auto; }
-.toast-action { border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; padding: 0; white-space: nowrap; }
+.toast-action { border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; padding: 10px 6px; margin: -10px -6px; white-space: nowrap; }
 
 @media (min-width: 720px) {
   #view > * { max-width: 720px; margin-left: auto; margin-right: auto; }
@@ -458,3 +464,13 @@ li .para-tr { margin: 6px 0 4px; }
 .review-buttons { margin-top: 10px; }
 .review-buttons .btn { flex: 1; }
 .review .btn.wide { width: 100%; margin: 0; }
+
+/* ---------- клавиатура открыта (см. ui.js) ---------- */
+.kb .layer { top: var(--vv-top); bottom: auto; height: var(--vv-h); }
+.kb .layer-panel.sheet { max-height: 100%; }
+.kb .layer-panel.sheet.chat { height: 100%; border-radius: 0; }
+.kb .chat-footer { padding-bottom: 8px; }
+.kb .chat-model { display: none; }
+
+.key-note { margin-top: 16px; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); }
+.key-note p { margin: 0 0 10px; }

@@ -1,8 +1,8 @@
 // Главный модуль: вкладки «Лента», «Случайное», «Избранное», «Настройки».
-import { h, $, mount, toast, openLayer, fmtDate, timeAgo, plural, debounce, shuffle } from './ui.js';
+import { h, $, mount, toast, openLayer, closeAllLayers, fmtDate, timeAgo, plural, debounce, shuffle } from './ui.js';
 import * as store from './store.js';
 import { TOPICS, topicById } from './topics.js';
-import { openReader, isCached, loadCachedIds, prefetchText, forgetCached, isProtectedHost } from './reader.js';
+import { openReader, isCached, loadCachedIds, prefetchText, forgetCached, isProtectedHost, savedNote } from './reader.js';
 import { renderVocab } from './vocab-ui.js';
 import { dueWords } from './vocab.js';
 import { exportBackup, importBackup, storageStatus } from './backup.js';
@@ -20,6 +20,7 @@ const ui = {
   topic: 'all',
   lang: 'all',
   unread: false,
+  randomUnread: false,
   tag: '',
   q: '',
   queriesOnly: false,
@@ -53,10 +54,10 @@ function articleCard(a, { compact = false } = {}) {
     const on = store.toggleSaved(a);
     saveBtn.textContent = on ? '★' : '☆';
     saveBtn.classList.toggle('on', on);
-    toast(on ? 'В избранном — текст сохранится для чтения без сети' : 'Убрано из избранного', { timeout: 1400 });
+    toast(on ? savedNote(a) : 'Убрано из избранного', { timeout: 1400 });
   };
 
-  return h('article', { class: 'card' + (read ? ' read' : ''), onclick: () => openReader(a) },
+  return h('article', { class: 'card' + (read ? ' read' : ''), dataset: { id: a.id }, onclick: () => openReader(a) },
     meta,
     h('h3', { class: 'card-title' }, a.lang === 'ru' ? a.title : a.title_ru || a.title),
     a.lang !== 'ru' && a.title_ru && a.title_ru !== a.title ? h('div', { class: 'card-orig' }, a.title) : null,
@@ -77,6 +78,7 @@ function articleCard(a, { compact = false } = {}) {
 
 function setFilter(patch) {
   Object.assign(ui, { topic: 'all', tag: '', queriesOnly: false, q: '' }, patch, { limit: 30 });
+  closeAllLayers(); // тему могли нажать на карточке внутри окна
   switchTab('feed');
   view.scrollTop = 0;
 }
@@ -165,6 +167,35 @@ function renderList() {
 }
 const renderListSoon = debounce(renderList, 200);
 
+let chipsLeft = 0; // прокрутка полосы тем переживает перерисовку
+
+/** Возвращает полосу тем на место и следит, чтобы выбранная тема была видна. */
+function placeChips(slot) {
+  const strip = slot.firstElementChild;
+  strip.scrollLeft = chipsLeft;
+  const s = strip.getBoundingClientRect();
+  const a = strip.querySelector('.chip.active')?.getBoundingClientRect();
+  if (a && (a.left < s.left + 12 || a.right > s.right - 12)) strip.scrollLeft += a.left + a.width / 2 - (s.left + s.width / 2);
+  chipsLeft = strip.scrollLeft;
+  strip.addEventListener('scroll', () => { chipsLeft = strip.scrollLeft; }, { passive: true });
+}
+
+/**
+ * Обновляет ленту так, чтобы статья под взглядом осталась на месте. В Chrome это делает
+ * браузер, а Safari сдвигает список, когда над ним появляется «Продолжить чтение».
+ */
+function keepPlace(update) {
+  const top = view.getBoundingClientRect().top;
+  const anchor = view.scrollTop > 150
+    ? [...(feedRefs?.listEl.querySelectorAll('.card[data-id]') || [])].find((c) => c.getBoundingClientRect().bottom > top + 40)
+    : null;
+  const id = anchor?.dataset.id;
+  const before = anchor?.getBoundingClientRect().top;
+  update();
+  const after = id && feedRefs?.listEl.querySelector(`.card[data-id="${id}"]`);
+  if (after) view.scrollTop += after.getBoundingClientRect().top - before;
+}
+
 /** «Продолжить чтение» — начатые статьи, только когда фильтры не выбраны. */
 function continueBlock() {
   if (ui.q || ui.tag || ui.topic !== 'all' || ui.queriesOnly) return null;
@@ -182,14 +213,17 @@ function updateFeed() {
   const updated = lastUpdate();
   const total = filtered().length;
   headInfo.textContent = `${total} ${plural(total, 'статья', 'статьи', 'статей')} · лента обновлена ${updated ? timeAgo(updated) : '—'}`;
-  mount(bannerSlot, discoverBanner(), staleBanner());
-  mount(feedRefs.continueSlot, continueBlock());
-  const hasQueries = store.library().some((a) => a.query);
-  if (hasQueries !== feedRefs.hasQueries) {
-    feedRefs.hasQueries = hasQueries;
-    mount(topicsSlot, topicChips());
-  }
-  renderList();
+  keepPlace(() => {
+    mount(bannerSlot, discoverBanner(), staleBanner());
+    mount(feedRefs.continueSlot, continueBlock());
+    const hasQueries = store.library().some((a) => a.query);
+    if (hasQueries !== feedRefs.hasQueries) {
+      feedRefs.hasQueries = hasQueries;
+      mount(topicsSlot, topicChips());
+      placeChips(topicsSlot);
+    }
+    renderList();
+  });
 }
 
 function renderFeed() {
@@ -227,6 +261,7 @@ function renderFeed() {
     continueSlot,
     listEl,
   );
+  placeChips(topicsSlot);
   updateFeed();
 }
 
@@ -266,7 +301,7 @@ function openRefreshSheet() {
   queryInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') queryBtn.click(); });
 
   async function start(opts) {
-    if (!hasKey()) { toast('Сначала добавьте API-ключ Claude в настройках', { timeout: 4000 }); return; }
+    if (!hasKey()) { toast('Для поиска статей нужен API-ключ Claude', { action: 'Добавить ключ', onAction: () => openSettings('key'), timeout: 6000 }); return; }
     if (isRunning()) { toast('Поиск уже идёт'); return; }
     log.replaceChildren();
     result.replaceChildren();
@@ -328,7 +363,7 @@ function openRefreshSheet() {
 function pool() {
   const all = store.library();
   const unread = all.filter((a) => !store.isRead(a.id));
-  return ui.unread && unread.length ? unread : all;
+  return ui.randomUnread && unread.length ? unread : all;
 }
 
 function pickOne() {
@@ -349,7 +384,7 @@ function renderRandom() {
   mount(view,
     h('header', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Случайное'), h('div', { class: 'muted small' }, 'Неожиданные темы для расширения кругозора'))),
     h('label', { class: 'toggle-label pad' },
-      h('input', { type: 'checkbox', checked: ui.unread, onchange: (e) => { ui.unread = e.target.checked; ui.randomOne = ui.randomMix = null; renderRandom(); } }),
+      h('input', { type: 'checkbox', checked: ui.randomUnread, onchange: (e) => { ui.randomUnread = e.target.checked; ui.randomOne = ui.randomMix = null; renderRandom(); } }),
       'Только непрочитанные'),
     h('section', { class: 'random-hero' },
       h('div', { class: 'hero-row' },
@@ -398,7 +433,12 @@ function savedHeader(items) {
   const btn = missing && navigator.onLine
     ? h('button', { class: 'btn small', onclick: async () => {
       btn.disabled = true;
-      await prefetchSaved({ onProgress: (i, n) => { btn.textContent = `Скачиваю ${i + 1} из ${n}…`; } });
+      const r = await prefetchSaved({ onProgress: (i, n) => { btn.textContent = `Скачиваю ${i + 1} из ${n}…`; } });
+      if (r && r.ok < r.total) {
+        toast(`Скачано ${r.ok} из ${r.total}: остальные тексты сервис сейчас не отдаёт`, store.settings.readerKey
+          ? { timeout: 4000 }
+          : { action: 'Ключ Jina', onAction: () => openSettings('jina'), timeout: 7000 });
+      }
       renderSaved();
     } }, offlineRun ? 'Скачиваю…' : `Скачать ещё ${missing}`)
     : null;
@@ -462,20 +502,20 @@ function toggleField(label, key, hint) {
 }
 function modelSelect(key) {
   return h('select', { onchange: (e) => store.saveSettings({ [key]: e.target.value }) },
-    MODELS.map((m) => h('option', { value: m.id, selected: store.settings[key] === m.id }, `${m.label} — ${m.note} ($${m.price[0]}/$${m.price[1]})`)));
+    MODELS.map((m) => h('option', { value: m.id, selected: store.settings[key] === m.id }, `${m.label} · $${m.price[0]}/$${m.price[1]}`)));
 }
 
 function renderSettings() {
   const s = store.settings;
-  const keyInput = h('input', { type: 'password', autocomplete: 'off', placeholder: 'sk-ant-…', value: s.apiKey, spellcheck: 'false' });
+  const keyInput = h('input', { id: 'set-key', type: 'password', autocomplete: 'off', placeholder: 'sk-ant-…', value: s.apiKey, spellcheck: 'false' });
   keyInput.addEventListener('change', () => store.saveSettings({ apiKey: keyInput.value.trim() }));
   const keyStatus = h('span', { class: 'hint' }, s.apiKey ? 'Ключ сохранён на этом устройстве.' : 'Ключ нужен для чата, поиска статей и перевода через Claude.');
   const testBtn = h('button', { class: 'btn small', onclick: async () => {
     store.saveSettings({ apiKey: keyInput.value.trim() });
     keyStatus.textContent = 'Проверяю…';
     try {
-      const ids = await testKey();
-      keyStatus.textContent = `✅ Ключ работает. Доступно моделей: ${ids.length}.`;
+      const r = await testKey();
+      keyStatus.textContent = `✅ ${modelInfo(r.model).label} отвечает — чат, поиск статей и перевод готовы к работе.`;
     } catch (err) {
       keyStatus.textContent = '⚠️ ' + describeError(err);
     }
@@ -491,7 +531,7 @@ function renderSettings() {
       field('API-ключ', h('div', { class: 'row' }, keyInput, testBtn)),
       keyStatus,
       h('p', { class: 'hint' }, 'Ключ создаётся на platform.claude.com → API Keys. Он хранится только в памяти этого устройства и отправляется напрямую в api.anthropic.com. Советуем завести отдельный ключ с лимитом расходов.'),
-      field('Модель для чата и поиска статей', modelSelect('model')),
+      field('Модель для чата и поиска статей', modelSelect('model'), 'Цена — за миллион токенов: запрос / ответ. Opus — по умолчанию, Sonnet вдвое дешевле, Haiku — самый дешёвый.'),
       field('Модель для перевода в контексте', modelSelect('translateModel'), 'Для коротких переводов Haiku 5.5 примерно в 40 раз дешевле Opus.'),
       toggleField('Веб-поиск в чате', 'chatWebSearch', 'Claude сможет искать свежие сведения и открывать статьи по ссылке.')),
     h('section', { class: 'group' },
@@ -517,7 +557,7 @@ function renderSettings() {
       h('details', {},
         h('summary', {}, 'Дополнительно'),
         field('Сервис извлечения текста', h('input', { type: 'url', value: s.readerProxy, onchange: (e) => store.saveSettings({ readerProxy: e.target.value.trim() || 'https://r.jina.ai/{url}' }) }), '{url} заменяется адресом статьи. По умолчанию Jina Reader.'),
-        field('Ключ Jina Reader (необязательно)', h('input', { type: 'password', autocomplete: 'off', placeholder: 'jina_…', value: s.readerKey, spellcheck: 'false', onchange: (e) => store.saveSettings({ readerKey: e.target.value.trim() }) }), 'Без ключа Jina иногда ограничивает анонимные запросы. Бесплатный ключ — на jina.ai/reader.'),
+        field('Ключ Jina Reader (необязательно)', h('input', { id: 'set-jina', type: 'password', autocomplete: 'off', placeholder: 'jina_…', value: s.readerKey, spellcheck: 'false', onchange: (e) => store.saveSettings({ readerKey: e.target.value.trim() }) }), 'Без ключа Jina иногда ограничивает анонимные запросы. Бесплатный ключ — на jina.ai/reader.'),
         field('Адрес Claude API', h('input', { type: 'url', placeholder: 'https://api.anthropic.com', value: s.apiBase, onchange: (e) => store.saveSettings({ apiBase: e.target.value.trim() }) }), 'Оставьте пустым. Нужен, только если вы ходите в API через свой прокси.'))),
     backupSection(),
     h('section', { class: 'group' },
@@ -580,6 +620,17 @@ function switchTab(tab) {
   RENDER[tab]();
 }
 
+/** Открывает настройки на нужном поле: 'key' — ключ Claude, 'jina' — ключ Jina. */
+function openSettings(section) {
+  closeAllLayers();
+  switchTab('settings');
+  const el = document.getElementById('set-' + section);
+  if (!el) return;
+  el.closest('details')?.setAttribute('open', '');
+  el.scrollIntoView({ block: 'center' });
+  el.focus({ preventScroll: true });
+}
+
 function rerender() {
   if (ui.tab === 'settings') return; // не сбрасываем поля ввода
   if (ui.tab === 'feed') updateFeed();
@@ -594,6 +645,7 @@ document.querySelector('.tabbar').addEventListener('click', (e) => {
   view.scrollTop = 0;
 });
 
+store.on('open-settings', openSettings);
 store.on('library', debounce(rerender, 50));
 store.on('saved', (id) => {
   // Избранное скачиваем заранее, чтобы читать без сети.
@@ -663,9 +715,10 @@ if ('serviceWorker' in navigator) {
       onAction: () => reg.waiting?.postMessage('skipWaiting'), // перезагрузка — по controllerchange
     });
   };
-  let reloading = false;
+  // При первом визите контроллер появляется впервые — это установка, а не обновление: не перезагружаем.
+  let reloading = !navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
+    if (reloading) { reloading = false; return; }
     reloading = true;
     location.reload();
   });

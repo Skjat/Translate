@@ -111,15 +111,38 @@ window.addEventListener('popstate', () => {
   if (top) top.close();
 });
 
+/** Закрывает все слои сразу (например, при переходе в настройки из чата поверх статьи). */
 export function closeAllLayers() {
-  while (stack.length) stack[stack.length - 1].close();
+  const n = stack.length;
+  if (!n) return;
+  for (const entry of [...stack].reverse()) entry.close();
+  ignorePops++; // history.go() даст один popstate на все записи
+  history.go(-n);
+}
+
+// ---- клавиатура iPhone ----
+// Safari не уменьшает fixed-слои при открытой клавиатуре, а сдвигает страницу: шапка чата уезжает
+// за экран. Подгоняем слой под реально видимую область.
+const vv = window.visualViewport;
+if (vv) {
+  const root = document.documentElement;
+  const fit = () => {
+    const open = window.innerHeight - vv.height > 120 && Math.abs(vv.scale - 1) < 0.05 && !!document.activeElement?.closest?.('#layer');
+    root.classList.toggle('kb', open);
+    if (!open) return;
+    root.style.setProperty('--vv-top', vv.offsetTop + 'px');
+    root.style.setProperty('--vv-h', vv.height + 'px');
+  };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
 }
 
 // ---- форматирование ----
 const MONTHS = ['янв.', 'февр.', 'марта', 'апр.', 'мая', 'июня', 'июля', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
 export function fmtDate(iso) {
   if (!iso) return '';
-  const d = new Date(iso);
+  // «2026-10-30» без времени — это местная дата, а не полночь по UTC (иначе в Америке был бы 29-е).
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso + 'T00:00' : iso);
   if (Number.isNaN(d.getTime())) return '';
   const now = new Date();
   const sameYear = d.getFullYear() === now.getFullYear();

@@ -215,7 +215,7 @@ export async function openChat(article = null, { prompt = '' } = {}) {
   const list = h('div', { class: 'chat-list' });
   const tail = h('div', { class: 'chat-tail' });
   const empty = h('div', { class: 'chat-empty' });
-  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: article ? 'Спросите о статье или теме…' : 'Спросите о чём угодно или попросите статьи…', enterkeyhint: 'send' });
+  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: article ? 'Вопрос о статье…' : 'Ваш вопрос…', enterkeyhint: 'send' });
   const sendBtn = h('button', { class: 'send-btn', 'aria-label': 'Отправить' }, '↑');
   const footer = h('div', { class: 'chat-footer' },
     h('div', { class: 'chat-model muted' }, modelInfo(store.settings.model).label + (store.settings.chatWebSearch ? ' · веб-поиск' : '')),
@@ -224,6 +224,8 @@ export async function openChat(article = null, { prompt = '' } = {}) {
   attachTranslator(list);
 
   input.addEventListener('input', autosize);
+  // Открылась клавиатура — видимая часть стала меньше, возвращаем последние сообщения в кадр.
+  input.addEventListener('focus', () => setTimeout(() => { if (conv.messages.length) layer.body.scrollTop = layer.body.scrollHeight; }, 350));
   input.addEventListener('keydown', (e) => {
     // Клавиша «Отправить» на клавиатуре iPhone отправляет; Shift+Enter — перенос строки.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -248,6 +250,11 @@ export async function openChat(article = null, { prompt = '' } = {}) {
   function submit(textArg) {
     const text = (textArg ?? input.value).trim();
     if (!text || busy) return;
+    if (!hasKey()) {
+      if (!input.value.trim()) { input.value = text; autosize(); } // вопрос не теряем
+      toast('Чтобы спросить Claude, нужен API-ключ', { action: 'Добавить ключ', onAction: () => store.emit('open-settings', 'key'), timeout: 6000 });
+      return;
+    }
     input.value = '';
     autosize();
     send(text);
@@ -259,10 +266,6 @@ export async function openChat(article = null, { prompt = '' } = {}) {
   }
 
   async function send(text) {
-    if (!hasKey()) {
-      toast('Добавьте API-ключ Claude в настройках', { timeout: 4000 });
-      return;
-    }
     const content = [];
     if (article && conv.messages.length === 0) content.push({ type: 'text', text: await contextBlock(article) });
     content.push({ type: 'text', text });
@@ -431,8 +434,13 @@ export async function openChat(article = null, { prompt = '' } = {}) {
           ? 'Спросите что угодно об этой статье или теме — Claude объяснит, добавит контекст и подскажет, что почитать дальше.'
           : 'Спросите о любой теме или попросите подобрать статьи — например: «хочу больше статей про эффективность тренировок». Найденные статьи сразу появятся в ленте.'),
         h('div', { class: 'prompt-chips' }, (article ? ARTICLE_PROMPTS : GENERAL_PROMPTS).map((p) => h('button', { class: 'chip', onclick: () => submit(p) }, p))));
-      if (!hasKey()) empty.append(h('p', { class: 'warn' }, 'Чтобы общаться с Claude, добавьте API-ключ во вкладке «Настройки».'));
+      if (!hasKey()) {
+        empty.append(h('div', { class: 'key-note' },
+          h('p', {}, 'Чтобы Claude отвечал, нужен API-ключ — его вставляют один раз.'),
+          h('button', { class: 'btn accent', onclick: () => store.emit('open-settings', 'key') }, 'Добавить ключ')));
+      }
     }
+    resetBtn.hidden = !conv.messages.length;
     sendBtn.textContent = busy ? '■' : '↑';
     sendBtn.classList.toggle('stop', busy);
     sendBtn.setAttribute('aria-label', busy ? 'Остановить' : 'Отправить');

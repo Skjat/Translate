@@ -1,5 +1,5 @@
 // Перевод на русский по тапу на слово или по выделению текста.
-import { settings, ls } from './store.js';
+import { settings, ls, emit } from './store.js';
 import { h, debounce, toast } from './ui.js';
 import { addWord, findWord, removeWord } from './vocab.js';
 import { getClient, hasKey } from './claude.js';
@@ -310,7 +310,12 @@ function renderCard({ text, context, state, result, error, block, article }) {
     h('button', {
       class: 'chip',
       onclick: async () => {
-        try { await navigator.clipboard.writeText(result ? `${text} — ${result.translation}` : text); } catch { /* ignore */ }
+        try {
+          await navigator.clipboard.writeText(result ? `${text} — ${result.translation}` : text);
+          toast('Скопировано', { timeout: 1000 });
+        } catch {
+          toast('Не удалось скопировать', { timeout: 1500 });
+        }
       },
     }, 'Копировать'));
 
@@ -326,7 +331,7 @@ async function show(text, context = '', { forceClaude = false, rect = null, bloc
   if (rect) placeMark(rect);
   const base = { text, context, block, article };
   if (forceClaude && !hasKey()) {
-    renderCard({ ...base, state: 'error', error: 'Для перевода в контексте добавьте API-ключ Claude в настройках.' });
+    toast('Для перевода в контексте нужен API-ключ Claude', { action: 'Добавить ключ', onAction: () => emit('open-settings', 'key'), timeout: 6000 });
     return;
   }
   renderCard({ ...base, state: 'loading' });
@@ -334,6 +339,7 @@ async function show(text, context = '', { forceClaude = false, rect = null, bloc
     const result = await translate(text, context, { forceClaude });
     if (seq !== requestSeq) return;
     renderCard({ ...base, state: 'done', result });
+    ls.set('hint.tap2', true); // перевод освоен — подсказку в следующих статьях не показываем
   } catch (err) {
     if (seq !== requestSeq) return;
     renderCard({ ...base, state: 'error', error: err?.code === 'NO_KEY' || err?.status ? describeError(err) : 'Не удалось перевести: ' + (err?.message || err) });

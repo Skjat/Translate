@@ -1,6 +1,7 @@
 // Клиент Claude для браузера на базе официального SDK (vendor/anthropic-sdk.js).
 import Anthropic from '../vendor/anthropic-sdk.js';
 import { settings } from './store.js';
+import { buildRequest, streamWithRecovery, webTools, estimateCost } from './claude-core.js';
 
 let cached = null;
 
@@ -28,9 +29,14 @@ export function getClient() {
   return cached.client;
 }
 
-/** Проверка ключа: лёгкий запрос списка моделей. */
+/**
+ * Проверка ключа настоящим коротким запросом с теми же параметрами, что у чата. Одного списка
+ * моделей мало: он отвечает и тогда, когда на счёте нет денег или модель недоступна.
+ */
 export async function testKey() {
-  const client = getClient();
-  const page = await client.models.list({ limit: 20 });
-  return page.data?.map((m) => m.id) || [];
+  const base = { max_tokens: 2000, messages: [{ role: 'user', content: 'Это проверка связи. Ответь одним словом: готово.' }] };
+  if (settings.chatWebSearch) base.tools = webTools(settings.model, { search: { max_uses: 1 } });
+  const req = buildRequest(base, { model: settings.model, effort: 'low', display: 'updates' });
+  const { message } = await streamWithRecovery(getClient(), req);
+  return { model: settings.model, cost: estimateCost(settings.model, message.usage) };
 }
