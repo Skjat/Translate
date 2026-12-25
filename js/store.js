@@ -1,6 +1,6 @@
 // Состояние приложения: настройки, лента, избранное, прочитанное. Хранится в localStorage.
 import { TRUSTED_DOMAINS, TOPIC_IDS } from './topics.js';
-import { DEFAULT_MODEL } from './claude-core.js';
+import { DEFAULT_MODEL, currentModel } from './claude-core.js';
 import { sanitizeArticle, normalizeUrl } from './util.js';
 
 const PREFIX = 'kz.';
@@ -46,6 +46,8 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const settings = { ...DEFAULT_SETTINGS, ...ls.get('settings', {}) };
+settings.model = currentModel(settings.model);
+settings.translateModel = currentModel(settings.translateModel);
 
 export function saveSettings(patch = {}) {
   Object.assign(settings, patch);

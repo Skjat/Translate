@@ -78,13 +78,19 @@ export async function viaClaude(text, context = '') {
     ? `Переведи на русский «${text}» в контексте этого фрагмента:\n«${context}»`
     : `Переведи на русский: «${text}»`;
   const req = buildRequest({
-    max_tokens: 4000,
+    max_tokens: 8000,
     system: 'Ты — точный и внимательный переводчик с английского на русский для читателя научно-популярных статей. Учитывай контекст, терминологию и идиомы.',
     messages: [{ role: 'user', content: prompt }],
     output_config: { format: { type: 'json_schema', schema: CLAUDE_SCHEMA } },
   }, { model: settings.translateModel, effort: 'low', binding: false });
-  const { message } = await streamWithRecovery(client, req);
+  let message;
+  // Изредка модель не укладывается в схему ответа — такой ответ отбрасываем и пробуем ещё раз.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    ({ message } = await streamWithRecovery(client, req));
+    if (message.stop_reason !== 'schema_enforcement_failed') break;
+  }
   if (message.stop_reason === 'refusal') throw new Error('Claude отказался переводить этот фрагмент');
+  if (message.stop_reason !== 'end_turn') throw new Error('Claude не смог оформить перевод, попробуйте ещё раз');
   const raw = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
   const d = JSON.parse(raw);
   const dict = [];

@@ -1,5 +1,5 @@
 // Service worker: офлайн-работа оболочки приложения и ленты.
-const VERSION = 'kz-v4';
+const VERSION = 'kz-v5';
 const SHELL = [
   './',
   'index.html',

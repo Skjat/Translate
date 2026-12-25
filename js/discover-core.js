@@ -173,7 +173,7 @@ export async function discoverArticles(client, opts, onEvent = () => {}) {
   };
 
   for (let turn = 0; turn < 8 && !submitted; turn++) {
-    const req = buildRequest({ max_tokens: 32000, system: SYSTEM_PROMPT, tools, messages }, { model, effort, display: 'updates' });
+    const req = buildRequest({ max_tokens: 64000, system: SYSTEM_PROMPT, tools, messages }, { model, effort, display: 'updates' });
     let message;
     try {
       ({ message } = await streamWithRecovery(client, req, attach, { signal }));
@@ -190,7 +190,8 @@ export async function discoverArticles(client, opts, onEvent = () => {}) {
     collectSeenUrls(message.content, seen);
 
     const call = message.content.find((b) => b.type === 'tool_use' && b.name === 'submit_articles');
-    if (call && message.stop_reason !== 'max_tokens') {
+    // Только при stop_reason tool_use ввод инструмента гарантированно полный.
+    if (call && message.stop_reason === 'tool_use') {
       submitted = Array.isArray(call.input?.articles) ? call.input.articles : [];
       break;
     }

@@ -4,7 +4,7 @@ import { renderMarkdown } from './markdown.js';
 import { kv } from './db.js';
 import * as store from './store.js';
 import { getClient, hasKey } from './claude.js';
-import { buildRequest, streamWithRecovery, webTools, describeError, isAbortError, modelInfo } from './claude-core.js';
+import { buildRequest, settleHistory, streamWithRecovery, webTools, describeError, isAbortError, modelInfo } from './claude-core.js';
 import { runDiscovery, isRunning, cancelDiscovery } from './discover.js';
 import { getCachedText, openReader } from './reader.js';
 import { attachTranslator } from './translate.js';
@@ -67,35 +67,11 @@ function newConversation(article) {
   return { v: 1, articleId: article?.id || null, article: snapshot(article), title: article ? article.title_ru || article.title : 'Свободный разговор', messages: [], ui: {}, updated: Date.now() };
 }
 
-/**
- * Чинит историю, чтобы API её принял: убирает пустые ответы ассистента и закрывает вызовы
- * инструментов без результата (приложение закрыли посреди поиска, ответ оборвался и т. п.).
- * Возвращает true, если что-то изменилось.
- */
+/** Чинит историю переписки (см. settleHistory). Возвращает true, если что-то изменилось. */
 function repair(conv) {
-  let changed = false;
-  const out = [];
-  const msgs = conv.messages;
-  for (let i = 0; i < msgs.length; i++) {
-    const m = msgs[i];
-    if (m.role === 'assistant' && Array.isArray(m.content) && !m.content.some((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking')) {
-      changed = true; // пустой ответ (например, отказ) — API такой не примет
-      continue;
-    }
-    out.push(m);
-    if (m.role !== 'assistant' || !Array.isArray(m.content)) continue;
-    const ids = m.content.filter((b) => b.type === 'tool_use').map((b) => b.id);
-    if (!ids.length) continue;
-    const next = msgs[i + 1];
-    const answered = new Set(next?.role === 'user' && Array.isArray(next.content)
-      ? next.content.filter((b) => b.type === 'tool_result').map((b) => b.tool_use_id) : []);
-    const missing = ids.filter((id) => !answered.has(id));
-    if (missing.length) {
-      changed = true;
-      out.push({ role: 'user', content: missing.map((id) => ({ type: 'tool_result', tool_use_id: id, is_error: true, content: 'Выполнение прервано.' })) });
-    }
-  }
-  conv.messages = out;
+  const fixed = settleHistory(conv.messages);
+  const changed = fixed !== conv.messages;
+  conv.messages = fixed;
   return changed;
 }
 
@@ -266,6 +242,7 @@ export async function openChat(article = null, { prompt = '' } = {}) {
   }
 
   async function send(text) {
+    repair(conv); // прошлый ответ могли остановить посреди веб-поиска
     const content = [];
     if (article && conv.messages.length === 0) content.push({ type: 'text', text: await contextBlock(article) });
     content.push({ type: 'text', text });
@@ -291,7 +268,7 @@ export async function openChat(article = null, { prompt = '' } = {}) {
     try {
       client = getClient();
       for (let step = 0; step < 10; step++) {
-        const base = { max_tokens: 16000, system: SYSTEM_PROMPT, tools: tools(), messages: conv.messages, cache_control: { type: 'ephemeral' } };
+        const base = { max_tokens: 32000, system: SYSTEM_PROMPT, tools: tools(), messages: conv.messages, cache_control: { type: 'ephemeral' } };
         const req = buildRequest(base, { model: store.settings.model, effort: 'medium', display: 'updates' });
         const { message, request } = await streamWithRecovery(client, req, (stream) => {
           stream.on('streamEvent', (_ev, snapshot) => {

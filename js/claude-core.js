@@ -1,7 +1,7 @@
 // Общая логика запросов к Claude API (браузер + Node).
 // Клиент — официальный SDK @anthropic-ai/sdk; сюда он передаётся снаружи.
 
-export const DEFAULT_MODEL = 'claude-opus-5-5';
+export const DEFAULT_MODEL = 'claude-opus-5-6';
 
 // price — $ за 1M токенов (вход / выход).
 // fallbacks — серверный фолбэк при отказе классификаторов (beta server-side-fallback-2026-07-01).
@@ -9,13 +9,20 @@ export const DEFAULT_MODEL = 'claude-opus-5-5';
 // binding — мягкая обработка несовпадения истории (beta thinking-binding-controls).
 // dynamicWeb — версии web_search/web_fetch с динамической фильтрацией (_20260209).
 export const MODELS = [
-  { id: 'claude-opus-5-5',   label: 'Claude Opus 5.5',   note: 'по умолчанию, лучший баланс',  price: [4, 20],    fallbacks: true,  updates: true,  binding: true,  dynamicWeb: true },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: 'быстрее и дешевле',            price: [2, 10],    fallbacks: true,  updates: true,  binding: true,  dynamicWeb: true },
+  { id: 'claude-opus-5-6',   label: 'Claude Opus 5.6',   note: 'по умолчанию, лучший баланс',  price: [4, 20],    fallbacks: true,  updates: true,  binding: true,  dynamicWeb: true },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', note: 'быстрее и дешевле',            price: [2, 10],    fallbacks: true,  updates: true,  binding: true,  dynamicWeb: true },
   { id: 'claude-haiku-5-5',  label: 'Claude Haiku 5.5',  note: 'самый быстрый и дешёвый',      price: [0.1, 0.5], fallbacks: false, updates: false, binding: false, dynamicWeb: false },
   { id: 'claude-fable-5-1',  label: 'Claude Fable 5.1',  note: 'самый мощный, дорогой',        price: [10, 50],   fallbacks: true,  updates: true,  binding: true,  dynamicWeb: false },
 ];
 
-export const modelInfo = (id) => MODELS.find((m) => m.id === id) || { id, label: id, price: [0, 0] };
+// Модель не из списка (например, CLAUDE_MODEL в GitHub Actions) получает возможности своего семейства.
+const family = (id) => String(id).match(/opus|sonnet|haiku|fable/)?.[0];
+export const modelInfo = (id) => MODELS.find((m) => m.id === id)
+  || { ...(MODELS.find((m) => family(m.id) === family(id)) || { price: [0, 0] }), id, label: id };
+
+/** Выбор модели, сохранённый до обновления, переводит на её преемника. */
+const SUCCESSORS = { 'claude-opus-5-5': 'claude-opus-5-6', 'claude-sonnet-5-5': 'claude-sonnet-5-6' };
+export const currentModel = (id) => SUCCESSORS[id] || id;
 
 export function webTools(model, { search = {}, fetch = null } = {}) {
   const dyn = modelInfo(model).dynamicWeb;
@@ -64,6 +71,38 @@ export function stripThinking(messages) {
     const content = m.content.filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking');
     return { ...m, content: content.length ? content : [{ type: 'text', text: '…' }] };
   });
+}
+
+/**
+ * Приводит историю к виду, который API примет вместе с новым вопросом:
+ *  - убирает серверные вызовы (веб-поиск), прерванные до результата;
+ *  - убирает пустые ответы (например, после отказа);
+ *  - закрывает вызовы наших инструментов без результата.
+ * Возвращает тот же массив, если чинить нечего.
+ */
+export function settleHistory(messages) {
+  const blocks = (m) => (Array.isArray(m?.content) ? m.content : []);
+  // Результат серверного вызова может прийти и в следующем ответе, поэтому ищем по всей истории.
+  const finished = new Set(messages.flatMap(blocks).filter((b) => b.type.endsWith('_tool_result')).map((b) => b.tool_use_id));
+  const out = [];
+  let changed = false;
+  messages.forEach((msg, i) => {
+    let m = msg;
+    if (m.role === 'assistant' && Array.isArray(m.content)) {
+      const content = m.content.filter((b) => b.type !== 'server_tool_use' || finished.has(b.id));
+      if (content.length !== m.content.length) { m = { ...m, content }; changed = true; }
+      if (!content.some((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking')) { changed = true; return; }
+    }
+    out.push(m);
+    if (m.role !== 'assistant') return;
+    const answered = new Set(blocks(messages[i + 1]).filter((b) => b.type === 'tool_result').map((b) => b.tool_use_id));
+    const missing = blocks(m).filter((b) => b.type === 'tool_use' && !answered.has(b.id));
+    if (missing.length) {
+      changed = true;
+      out.push({ role: 'user', content: missing.map((b) => ({ type: 'tool_result', tool_use_id: b.id, is_error: true, content: 'Выполнение прервано.' })) });
+    }
+  });
+  return changed ? out : messages;
 }
 
 export const isAbortError = (err) =>
