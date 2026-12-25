@@ -11,8 +11,6 @@ export const DEFAULT_MODEL = 'claude-opus-5-6';
 export const MODELS = [
   { id: 'claude-opus-5-6',   label: 'Claude Opus 5.6',   note: 'по умолчанию, лучший баланс',  price: [4, 20],    fallbacks: true,  updates: true,  binding: true,  dynamicWeb: true },
   { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', note: 'быстрее и дешевле',            price: [2, 10],    fallbacks: true,  updates: true,  binding: true,  dynamicWeb: true },
-  { id: 'claude-haiku-5-5',  label: 'Claude Haiku 5.5',  note: 'самый быстрый и дешёвый',      price: [0.1, 0.5], fallbacks: false, updates: false, binding: false, dynamicWeb: false },
-  { id: 'claude-fable-5-2',  label: 'Claude Fable 5.2',  note: 'самый мощный, дорогой',        price: [8, 40],    fallbacks: true,  updates: true,  binding: true,  dynamicWeb: true },
 ];
 
 // Модель не из списка (например, CLAUDE_MODEL в GitHub Actions) получает возможности своего семейства.
@@ -20,9 +18,11 @@ const family = (id) => String(id).match(/opus|sonnet|haiku|fable/)?.[0];
 export const modelInfo = (id) => MODELS.find((m) => m.id === id)
   || { ...(MODELS.find((m) => family(m.id) === family(id)) || { price: [0, 0] }), id, label: id };
 
-/** Выбор модели, сохранённый до обновления, переводит на её преемника. */
-const SUCCESSORS = { 'claude-opus-5-5': 'claude-opus-5-6', 'claude-sonnet-5-5': 'claude-sonnet-5-6', 'claude-fable-5-1': 'claude-fable-5-2' };
-export const currentModel = (id) => SUCCESSORS[id] || id;
+/** Сохранённый выбор модели, которой больше нет в списке, заменяет на оставшуюся. */
+export const currentModel = (id) => {
+  if (MODELS.some((m) => m.id === id)) return id;
+  return /sonnet|haiku/.test(id) ? 'claude-sonnet-5-6' : DEFAULT_MODEL;
+};
 
 export function webTools(model, { search = {}, fetch = null } = {}) {
   const dyn = modelInfo(model).dynamicWeb;
